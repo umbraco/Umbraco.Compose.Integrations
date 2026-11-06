@@ -6,8 +6,10 @@
       "ClientSecret": "",
       "EnvironmentAlias": "",
       "ProjectAlias": "",
-      "Ingestion": {
-        "CollectionAlias": ""
+      "Region": "",
+      "Collections": {
+        "Content": "",
+        "Media": ""
       }
     }
   }

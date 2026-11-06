@@ -3,6 +3,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Umbraco.Cms.Core.Events;
 using Umbraco.Cms.Core.Models;
+using Umbraco.Cms.Core.Models.DeliveryApi;
 using Umbraco.Cms.Core.Notifications;
 using Umbraco.Cms.Core.Scoping;
 using Umbraco.Cms.Core.Services;
@@ -16,7 +17,6 @@ internal class ContentNotificationHandler(
     IIngestService ingestService,
     ILanguageService languageService,
     IOptions<UmbracoComposeOptions> composeOptions,
-    IOptions<UmbracoComposeIngestionOptions> ingestionOptions,
     ILogger<ContentNotificationHandler> logger
     ) :
         INotificationAsyncHandler<ContentPublishedNotification>,
@@ -187,7 +187,7 @@ internal class ContentNotificationHandler(
             return false;
         }
 
-        if (ingestionOptions.Value.IsValid)
+        if (!string.IsNullOrEmpty(composeOptions.Value.GetCollectionAlias<IApiContent>()))
         {
             return true;
         }
