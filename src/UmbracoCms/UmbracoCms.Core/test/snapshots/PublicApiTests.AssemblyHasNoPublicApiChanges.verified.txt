@@ -40,6 +40,14 @@ namespace Umbraco.Compose.Integrations.UmbracoCms.Core
         public PropertySchemaResolverCollectionBuilder() { }
         protected override Umbraco.Compose.Integrations.UmbracoCms.Core.PropertySchemaResolverCollectionBuilder This { get; }
     }
+    public sealed class UmbracoComposeCollections
+    {
+        public UmbracoComposeCollections() { }
+        [System.ComponentModel.DataAnnotations.Required]
+        public string Content { get; set; }
+        [System.ComponentModel.DataAnnotations.Required]
+        public string Media { get; set; }
+    }
     public sealed class UmbracoComposeEndpoints
     {
         public UmbracoComposeEndpoints() { }
@@ -56,6 +64,7 @@ namespace Umbraco.Compose.Integrations.UmbracoCms.Core
         public string ClientId { get; set; }
         [System.ComponentModel.DataAnnotations.Required]
         public string ClientSecret { get; set; }
+        public Umbraco.Compose.Integrations.UmbracoCms.Core.UmbracoComposeCollections Collections { get; set; }
         [System.ComponentModel.DataAnnotations.Required]
         public Umbraco.Compose.Integrations.UmbracoCms.Core.UmbracoComposeEndpoints Endpoints { get; set; }
         [System.ComponentModel.DataAnnotations.Required]
@@ -65,10 +74,15 @@ namespace Umbraco.Compose.Integrations.UmbracoCms.Core
         public string ProjectAlias { get; set; }
         [System.ComponentModel.DataAnnotations.Required]
         public string Region { get; set; }
+        public string? GetCollectionAlias<T>() { }
         public System.Uri GetGraphQLUrl() { }
         public System.Uri GetIngestionUrl() { }
         public System.Uri GetManagementBaseUrl() { }
         public System.Uri GetManagementUrl() { }
+        public string GetTypeSchemaAlias(Umbraco.Cms.Core.Models.PublishedContent.PublishedItemType publishedItemType, string contentTypeAlias) { }
+        public Umbraco.Compose.Integrations.UmbracoCms.Core.UmbracoComposeOptions RegisterCollectionAliasResolver<T>(System.Func<Umbraco.Compose.Integrations.UmbracoCms.Core.UmbracoComposeOptions, string> resolver) { }
+        public Umbraco.Compose.Integrations.UmbracoCms.Core.UmbracoComposeOptions SetTypeSchemaAliasResolver(System.Func<Umbraco.Cms.Core.Models.PublishedContent.PublishedItemType, string, string> resolver) { }
+        public Umbraco.Compose.Integrations.UmbracoCms.Core.UmbracoComposeOptions TryRegisterCollectionAliasResolver<T>(System.Func<Umbraco.Compose.Integrations.UmbracoCms.Core.UmbracoComposeOptions, string> resolver) { }
     }
 }
 namespace Umbraco.Compose.Integrations.UmbracoCms.Core.Json

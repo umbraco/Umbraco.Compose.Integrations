@@ -5,6 +5,7 @@ using Microsoft.Extensions.Options;
 using OpenIddict.Client;
 using Polly;
 using Polly.Extensions.Http;
+using Umbraco.Cms.Core.Models.DeliveryApi;
 using Umbraco.Compose.Integrations.UmbracoCms.Core;
 using static OpenIddict.Client.OpenIddictClientEvents;
 using static OpenIddict.Client.SystemNetHttp.OpenIddictClientSystemNetHttpHandlers;
@@ -33,7 +34,13 @@ public static class Extensions
             ArgumentNullException.ThrowIfNull(builder);
 
             builder.Services.AddOptions<UmbracoComposeOptions>()
-                .BindConfiguration("Umbraco:Compose");
+                .BindConfiguration("Umbraco:Compose")
+                .Configure(options =>
+                {
+                    options
+                        .TryRegisterCollectionAliasResolver<IApiContent>(options => options.Collections.Content)
+                        .TryRegisterCollectionAliasResolver<IApiMedia>(options => options.Collections.Media);
+                });
 
             builder.Services.AddTransient<AuthenticationHttpMessageHandler>();
 

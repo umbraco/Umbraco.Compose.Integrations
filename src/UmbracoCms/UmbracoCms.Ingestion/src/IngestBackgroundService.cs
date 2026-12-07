@@ -1,4 +1,6 @@
+using System.Collections.Concurrent;
 using System.Net.Http.Json;
+using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Threading.Channels;
@@ -7,12 +9,14 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Umbraco.Cms.Infrastructure.Scoping;
+using Umbraco.Compose.Integrations.UmbracoCms.Core;
 using Umbraco.Compose.Integrations.UmbracoCms.Ingestion.Persistence;
 
 namespace Umbraco.Compose.Integrations.UmbracoCms.Ingestion;
 
 internal sealed class IngestBackgroundService : BackgroundService
 {
+    // TODO: Replace with named DeliveryApi options?
     private static readonly JsonSerializerOptions s_jsonSerializerOptions = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
@@ -25,105 +29,139 @@ internal sealed class IngestBackgroundService : BackgroundService
     private readonly IServiceProvider _serviceProvider;
     private readonly IScopeProvider _scopeProvider;
 
-    private UmbracoComposeIngestionOptions _ingestionOptions;
+    private readonly ConcurrentDictionary<Type, Func<IServiceProvider, IngestQueueItem, CancellationToken, IAsyncEnumerable<IngestEntry>>> _processors = [];
+
+    private UmbracoComposeOptions _composeOptions;
 
     public IngestBackgroundService(
         Channel<IngestQueueItem> channel,
         IHttpClientFactory httpClientFactory,
-        IOptionsMonitor<UmbracoComposeIngestionOptions> ingestionOptions,
+        IOptionsMonitor<UmbracoComposeOptions> composeOptions,
         ILogger<IngestBackgroundService> logger,
         IServiceProvider serviceProvider,
         IScopeProvider scopeProvider)
     {
         ArgumentNullException.ThrowIfNull(channel);
+        ArgumentNullException.ThrowIfNull(httpClientFactory);
+        ArgumentNullException.ThrowIfNull(composeOptions);
+        ArgumentNullException.ThrowIfNull(logger);
+        ArgumentNullException.ThrowIfNull(serviceProvider);
+        ArgumentNullException.ThrowIfNull(scopeProvider);
 
         _channel = channel;
         _httpClientFactory = httpClientFactory;
-        _ingestionOptions = ingestionOptions.CurrentValue;
+        _composeOptions = composeOptions.CurrentValue;
         _logger = logger;
         _serviceProvider = serviceProvider;
         _scopeProvider = scopeProvider;
 
-        ingestionOptions.OnChange(OnIngestionOptionsChange);
+        composeOptions.OnChange(OnComposeOptionsChange);
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        while (!stoppingToken.IsCancellationRequested)
+        try
         {
-            IngestQueueItem queueItem = await _channel.Reader.ReadAsync(stoppingToken).ConfigureAwait(false);
-
-            await using AsyncServiceScope serviceScope = _serviceProvider.CreateAsyncScope();
-            IIngestQueueRepository queueRepository = serviceScope.ServiceProvider.GetRequiredService<IIngestQueueRepository>();
-
-            try
+            await foreach (IngestQueueItem queueItem in _channel.Reader.ReadAllAsync(stoppingToken).ConfigureAwait(false))
             {
-                // TODO: the background worker should find a processor for the payloadType and call the ProcessAsync method
-                // which returns one or more entries that should be ingested
-                if (queueItem is not ContentIngestQueueItem contentIngestQueueItem)
-                {
-                    _logger.LogError(
-                        "Don't know how to process {QueueItem}, currently only 'ContentIngestQueueItem' is supported",
-                        queueItem);
-                    continue;
-                }
-
-                ContentIngestQueueItemProcessor processor = serviceScope.ServiceProvider
-                    .GetRequiredService<ContentIngestQueueItemProcessor>();
-
-                List<IngestEntry> items;
-                using (IScope scope = _scopeProvider.CreateScope())
-                {
-                    items = await processor.ProcessAsync(contentIngestQueueItem, stoppingToken)
-                        .ToListAsync(cancellationToken: stoppingToken)
-                        .ConfigureAwait(false);
-
-                    scope.Complete();
-                }
-
-                if (items.Count is 0)
-                {
-                    _logger.LogInformation("No items to ingest");
-                    continue;
-                }
+                await using AsyncServiceScope serviceScope = _serviceProvider.CreateAsyncScope();
+                IIngestQueueRepository queueRepository = serviceScope.ServiceProvider.GetRequiredService<IIngestQueueRepository>();
 
                 try
                 {
-                    using HttpClient httpClient = _httpClientFactory.CreateClient(nameof(IngestBackgroundService));
+                    IReadOnlyCollection<IngestEntry> entries = await ProcessItemAsync(
+                        queueItem, serviceScope.ServiceProvider, stoppingToken)
+                        .ConfigureAwait(false);
 
-                    // TODO: Make collection configurable based on entity type, either through configuration or maybe through a service
-                    // e.g. when we add support for media one probably want that to go into another collection.
+                    if (entries.Count is 0)
+                    {
+                        _logger.LogInformation("No items to ingest");
+                        continue;
+                    }
+
+                    using HttpClient httpClient = _httpClientFactory.CreateClient(nameof(IngestBackgroundService));
 
                     using HttpResponseMessage response = await httpClient
                         .PutAsJsonAsync(
-                            _ingestionOptions.CollectionAlias,
-                            items,
+                            _composeOptions.GetCollectionAlias(queueItem.GetItemType()),
+                            entries,
                             s_jsonSerializerOptions,
                             cancellationToken: stoppingToken)
                         .ConfigureAwait(false);
                     response.EnsureSuccessStatusCode();
                 }
+                catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+                {
+                    // ignore
+                }
                 catch (Exception ex)
                 {
                     _logger.LogError(ex, "Error ingesting content");
                 }
-            }
-            finally
-            {
-                try
+                finally
                 {
-                    await queueRepository.DeleteByIdAsync(queueItem.Id, stoppingToken).ConfigureAwait(false);
-                }
-                catch (Exception ex)
-                {
-                    _logger.LogError(ex, "Failed to delete queue item {QueueItemId} from database", queueItem.Id);
+                    try
+                    {
+                        await queueRepository.DeleteByIdAsync(queueItem.Id, stoppingToken).ConfigureAwait(false);
+                    }
+                    catch (Exception ex)
+                    {
+                        _logger.LogError(ex, "Failed to delete queue item {QueueItemId} from database", queueItem.Id);
+                    }
                 }
             }
         }
+        catch (OperationCanceledException)
+        {
+            // ignore
+        }
     }
 
-    private void OnIngestionOptionsChange(UmbracoComposeIngestionOptions options, string? name)
+    private async Task<IReadOnlyCollection<IngestEntry>> ProcessItemAsync(
+        IngestQueueItem queueItem,
+        IServiceProvider serviceProvider,
+        CancellationToken cancellationToken)
     {
-        _ingestionOptions = options;
+        Func<IServiceProvider, IngestQueueItem, CancellationToken, IAsyncEnumerable<IngestEntry>> processorDelegate =
+            _processors.GetOrAdd(queueItem.GetType(), CreateProcessor);
+
+        using IScope scope = _scopeProvider.CreateScope();
+
+        List<IngestEntry> entries = await processorDelegate(serviceProvider, queueItem, cancellationToken)
+            .ToListAsync(cancellationToken: cancellationToken)
+            .ConfigureAwait(false);
+
+        scope.Complete();
+
+        return entries;
     }
+
+    private void OnComposeOptionsChange(UmbracoComposeOptions options, string? name)
+    {
+        if (name != Options.DefaultName)
+        {
+            return;
+        }
+
+        _composeOptions = options;
+    }
+
+    private static Func<IServiceProvider, IngestQueueItem, CancellationToken, IAsyncEnumerable<IngestEntry>> CreateProcessor(Type type)
+    {
+#pragma warning disable // S3011: Make sure that this accessibility bypass is safe here.
+        MethodInfo factory = typeof(IngestBackgroundService)
+            .GetMethod(nameof(CreateProcessorTyped), BindingFlags.Static | BindingFlags.NonPublic)!
+            .MakeGenericMethod(type);
+#pragma warning restore // S3011: Make sure that this accessibility bypass is safe here.
+
+        return (Func<IServiceProvider, IngestQueueItem, CancellationToken, IAsyncEnumerable<IngestEntry>>)factory.Invoke(null, null)!;
+    }
+
+    private static Func<IServiceProvider, IngestQueueItem, CancellationToken, IAsyncEnumerable<IngestEntry>> CreateProcessorTyped<T>()
+        where T : IngestQueueItem =>
+        (services, item, ct) =>
+        {
+            IIngestQueueItemProcessor<T> processor = services.GetRequiredService<IIngestQueueItemProcessor<T>>();
+            return processor.ProcessAsync((T)item, ct);
+        };
 }

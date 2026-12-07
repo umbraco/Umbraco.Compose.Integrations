@@ -1,5 +1,3 @@
-using System.ComponentModel.DataAnnotations;
-
 namespace Umbraco.Compose.Integrations.UmbracoCms.Ingestion;
 
 /// <summary>
@@ -8,14 +6,15 @@ namespace Umbraco.Compose.Integrations.UmbracoCms.Ingestion;
 public sealed class UmbracoComposeIngestionOptions
 {
     /// <summary>
-    /// The collection alias to ingest content into,
+    /// The collection alias to ingest content into.
     /// </summary>
-    [Required]
+    [Obsolete("This will be removed in v20, use the individual configuration in Collections instead.")]
     public string CollectionAlias { get; set; } = default!;
 
     ///<summary>
     /// Whether the options are valid.
     /// </summary>
+    [Obsolete("This will be removed in v20.")]
     public bool IsValid =>
         CollectionAlias is not null;
 }

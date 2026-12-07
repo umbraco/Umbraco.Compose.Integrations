@@ -1,6 +1,7 @@
 using System.Threading.Channels;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using Umbraco.Cms.Core.Models.DeliveryApi;
 using Umbraco.Cms.Core.Notifications;
 using Umbraco.Compose.Integrations.UmbracoCms.Core;
 using Umbraco.Compose.Integrations.UmbracoCms.Ingestion;
@@ -30,7 +31,8 @@ public static class UmbracoBuilderExtensions
 
             builder.Services.AddSingleton(static _ => Channel.CreateUnbounded<IngestQueueItem>());
             builder.Services.AddSingleton<IIngestService, IngestService>()
-                .AddScoped<ContentIngestQueueItemProcessor>();
+                .AddScoped<IIngestQueueItemProcessor<ContentIngestQueueItem>, ContentIngestQueueItemProcessor>()
+                .AddScoped<IIngestQueueItemProcessor<MediaIngestQueueItem>, MediaIngestQueueItemProcessor>();
 
             builder.Services.AddHttpClient<IngestBackgroundService>()
                 .ConfigureHttpClient(static (services, client) =>
@@ -51,8 +53,18 @@ public static class UmbracoBuilderExtensions
                 .AddNotificationAsyncHandler<ContentMovedNotification, ContentNotificationHandler>()
                 .AddNotificationAsyncHandler<ContentMovedToRecycleBinNotification, ContentNotificationHandler>()
                 .AddNotificationAsyncHandler<ContentDeletedNotification, ContentNotificationHandler>()
-                .AddNotificationAsyncHandler<ElementPublishedNotification, ElementNotificationHandler>();
+                .AddNotificationAsyncHandler<ElementPublishedNotification, ElementNotificationHandler>()
+                .AddNotificationAsyncHandler<MediaDeletedNotification, MediaNotificationHandler>()
+                .AddNotificationAsyncHandler<MediaMovedNotification, MediaNotificationHandler>()
+                .AddNotificationAsyncHandler<MediaMovedToRecycleBinNotification, MediaNotificationHandler>()
+                .AddNotificationAsyncHandler<MediaSavedNotification, MediaNotificationHandler>();
 
+            builder.Services
+                .AddOptions<UmbracoComposeOptions>()
+                .Configure<IOptions<UmbracoComposeIngestionOptions>>((options, ingestOptions) =>
+                    options
+                        .RegisterCollectionAliasResolver<IApiContent>(options =>
+                            options.Collections.Content ?? ingestOptions.Value.CollectionAlias));
             return builder;
         }
     }
